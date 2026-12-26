@@ -36,7 +36,7 @@ if ! fetch_archive && ! fetch_raw; then
 fi
 
 chmod +x "$TARGET"
-echo "已安装：$TARGET（$("$TARGET" --version 2>/dev/null || echo '版本未知')）"
+echo "已安装：${TARGET}（$("$TARGET" --version 2>/dev/null || echo '版本未知')）"
 
 case ":$PATH:" in
   *":$DEST_DIR:"*) ;;
