@@ -32,7 +32,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 EDITION_PORTS = {
     "internal": 48180,
@@ -953,8 +953,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not getattr(args, "command", None):
         parser.print_help()
         return 0
-    if getattr(args, "command", None) == "tag" and not getattr(args, "tag_command", None):
-        parser.parse_args(["tag", "--help"])
+    if not hasattr(args, "func"):
+        parser.parse_args([args.command, "--help"])
         return 2
     try:
         port, ca_file = resolve_connection(args)

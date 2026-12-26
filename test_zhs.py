@@ -226,6 +226,14 @@ class WriteCommandTest(unittest.TestCase):
         self.assertEqual(json.loads("\n".join(printed)), {"ok": True})
 
 
+class ParserEdgeTest(unittest.TestCase):
+    def test_group_command_without_subcommand_shows_help(self):
+        for command in ("memo", "tag", "inbox"):
+            with self.assertRaises(SystemExit) as context, mock.patch("builtins.print"):
+                zhs.main([command])
+            self.assertEqual(context.exception.code, 0)
+
+
 class ConnectionTest(unittest.TestCase):
     def test_resolve_connection_edition_defaults(self):
         args = parse(["status"])
