@@ -9,16 +9,21 @@
 一行安装到 `~/.local/bin/zhs`（需要 `python3`，macOS 自带或从 python.org 安装）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lostbird1994-debug/collection-cli/main/install.sh | sh
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/lostbird1994-debug/collection-cli/archive/refs/heads/main.tar.gz | tar -xzO collection-cli-main/zhs.py > ~/.local/bin/zhs && chmod +x ~/.local/bin/zhs
 ```
 
-如果 `~/.local/bin` 不在 `PATH` 里，按脚本提示把下面这行加到 `~/.zshrc`：
+也可以先克隆本仓库，再执行仓库里的安装脚本：
+
+```bash
+git clone https://github.com/lostbird1994-debug/collection-cli.git
+cd collection-cli && sh install.sh
+```
+
+如果 `~/.local/bin` 不在 `PATH` 里，把下面这行加到 `~/.zshrc` 后重开终端：
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
-
-也可以手动安装：下载 `zhs.py`，`chmod +x zhs.py`，放进任意 `PATH` 目录或建软链。
 
 验证：
 

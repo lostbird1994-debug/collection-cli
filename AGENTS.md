@@ -5,10 +5,12 @@
 ## 安装与检查
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lostbird1994-debug/collection-cli/main/install.sh | sh
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/lostbird1994-debug/collection-cli/archive/refs/heads/main.tar.gz | tar -xzO collection-cli-main/zhs.py > ~/.local/bin/zhs && chmod +x ~/.local/bin/zhs
 zhs --version
 zhs status --json
 ```
+
+（若 `~/.local/bin` 不在 `PATH` 里，直接调用 `~/.local/bin/zhs` 或将其加入 `PATH`。）
 
 - 需要本机「朝花夕拾」App 已打开且后端在运行；`zhs status` 失败时先请用户打开 App，不要尝试自己去改数据库或启动后端。
 - 单文件源码也可直接运行：`python3 zhs.py ...`。
