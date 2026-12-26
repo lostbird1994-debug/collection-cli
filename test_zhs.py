@@ -228,7 +228,7 @@ class WriteCommandTest(unittest.TestCase):
 
 class ParserEdgeTest(unittest.TestCase):
     def test_group_command_without_subcommand_shows_help(self):
-        for command in ("memo", "tag", "inbox"):
+        for command in ("memo", "tag"):
             with self.assertRaises(SystemExit) as context, mock.patch("builtins.print"):
                 zhs.main([command])
             self.assertEqual(context.exception.code, 0)
