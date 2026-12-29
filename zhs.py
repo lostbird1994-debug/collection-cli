@@ -12,6 +12,7 @@
     zhs add "https://www.xiaohongshu.com/..."
     zhs memo add "今天的想法" --tag 复盘
     zhs tag add <id> 读书 值得反复看
+    zhs post ./1.jpg ./2.png --title "标题" --content "正文" --tag 旅行
     zhs trash <id>
     zhs api GET /api/health
 """
@@ -32,7 +33,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 EDITION_PORTS = {
     "internal": 48180,
@@ -58,6 +59,14 @@ PROVIDER_PATTERNS = [
     ("weibo", ("weibo.com", "weibo.cn")),
 ]
 URL_RE = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
+POST_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif"}
+POST_VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv"}
+POST_MIME_TYPES = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
+    ".webp": "image/webp", ".bmp": "image/bmp", ".heic": "image/heic", ".heif": "image/heif",
+    ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/x-m4v", ".webm": "video/webm",
+    ".avi": "video/x-msvideo", ".mkv": "video/x-matroska",
+}
 
 
 class ApiError(RuntimeError):
@@ -99,6 +108,27 @@ def extract_urls(text: str) -> list[str]:
         if url and url not in found:
             found.append(url)
     return found
+
+
+def encode_multipart(fields: list[tuple[str, str]], files: list[tuple[str, Path]]) -> tuple[bytes, str]:
+    """把普通字段和文件拼成 multipart/form-data 请求体（不引第三方库）。"""
+    boundary = "----zhs" + uuid.uuid4().hex
+    parts: list[bytes] = []
+    for name, value in fields:
+        parts.append(f"--{boundary}\r\n".encode("ascii"))
+        parts.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"))
+        parts.append(str(value).encode("utf-8") + b"\r\n")
+    for name, path in files:
+        mime = POST_MIME_TYPES.get(path.suffix.lower(), "application/octet-stream")
+        filename = path.name.replace('"', "%22")
+        parts.append(f"--{boundary}\r\n".encode("ascii"))
+        parts.append(
+            f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'.encode("utf-8")
+        )
+        parts.append(f"Content-Type: {mime}\r\n\r\n".encode("ascii"))
+        parts.append(path.read_bytes() + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("ascii"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
 def dwidth(text: str) -> int:
@@ -232,33 +262,26 @@ class Client:
         )
         self._entries: Optional[list[dict[str, Any]]] = None
 
-    def request(
+    def _send(
         self,
         method: str,
-        path: str,
+        url: str,
         *,
-        params: Optional[dict[str, Any]] = None,
-        data: Any = None,
-        timeout: Optional[float] = None,
+        body: Optional[bytes],
+        content_type: Optional[str],
+        timeout: Optional[float],
     ) -> Any:
-        url = self.base + (path if path.startswith("/") else "/" + path)
-        if params:
-            cleaned = {key: value for key, value in params.items() if value not in (None, "")}
-            if cleaned:
-                url += ("&" if "?" in url else "?") + urllib.parse.urlencode(cleaned, doseq=True)
-        body = None
         headers = {"Accept": "application/json"}
-        if data is not None:
-            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            headers["Content-Type"] = "application/json"
+        if body is not None and content_type:
+            headers["Content-Type"] = content_type
         request = urllib.request.Request(url, data=body, headers=headers, method=method.upper())
         try:
             with self.opener.open(request, timeout=timeout or self.timeout) as response:
                 raw = response.read()
-                content_type = response.headers.get("Content-Type", "")
+                response_type = response.headers.get("Content-Type", "")
                 if not raw:
                     return None
-                if "json" in content_type or raw[:1] in (b"{", b"[") or raw[:1] in (b'"',):
+                if "json" in response_type or raw[:1] in (b"{", b"[") or raw[:1] in (b'"',):
                     try:
                         return json.loads(raw.decode("utf-8"))
                     except ValueError:
@@ -279,6 +302,38 @@ class Client:
             raise RuntimeError(
                 f"连接后端失败（{self.base}）：{error.reason}。请确认朝花夕拾 App 正在运行（zhs status 可检查）。"
             ) from error
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[dict[str, Any]] = None,
+        data: Any = None,
+        timeout: Optional[float] = None,
+    ) -> Any:
+        url = self.base + (path if path.startswith("/") else "/" + path)
+        if params:
+            cleaned = {key: value for key, value in params.items() if value not in (None, "")}
+            if cleaned:
+                url += ("&" if "?" in url else "?") + urllib.parse.urlencode(cleaned, doseq=True)
+        body = None
+        content_type = None
+        if data is not None:
+            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            content_type = "application/json"
+        return self._send(method, url, body=body, content_type=content_type, timeout=timeout)
+
+    def post_multipart(
+        self,
+        path: str,
+        fields: dict[str, Any],
+        files: list[tuple[str, Path]],
+        timeout: float = 300.0,
+    ) -> Any:
+        url = self.base + (path if path.startswith("/") else "/" + path)
+        body, content_type = encode_multipart([(key, str(value)) for key, value in fields.items()], files)
+        return self._send("POST", url, body=body, content_type=content_type, timeout=timeout)
 
     def get(self, path: str, **params: Any) -> Any:
         return self.request("GET", path, params=params)
@@ -513,6 +568,71 @@ def cmd_import_local(client: Client, args: argparse.Namespace) -> int:
         emit_json(result)
         return 0
     emit_json(result)
+    return 0
+
+
+def _validate_post_file(raw: str) -> Path:
+    path = Path(raw).expanduser().resolve()
+    if not path.exists():
+        raise RuntimeError(f"找不到文件：{raw}")
+    if not path.is_file():
+        raise RuntimeError(f"不是文件：{raw}")
+    suffix = path.suffix.lower()
+    if suffix not in POST_IMAGE_SUFFIXES and suffix not in POST_VIDEO_SUFFIXES:
+        raise RuntimeError(
+            f"不支持的文件类型：{path.name}（只能放图片 jpg/png/webp/heic 等，或视频 mp4/mov/m4v/webm 等）"
+        )
+    if path.stat().st_size <= 0:
+        raise RuntimeError(f"文件是空的：{raw}")
+    return path
+
+
+def cmd_post(client: Client, args: argparse.Namespace) -> int:
+    title = (args.title or "").strip()
+    if not title:
+        raise RuntimeError("请用 --title 指定帖子标题（不会替你自动起标题）。")
+    if args.content and args.content_file:
+        raise RuntimeError("--content 和 --content-file 只能选一个。")
+    content = args.content or ""
+    if args.content_file:
+        content_path = Path(args.content_file).expanduser()
+        if not content_path.is_file():
+            raise RuntimeError(f"找不到正文文件：{args.content_file}")
+        content = content_path.read_text(encoding="utf-8")
+    paths = [_validate_post_file(raw) for raw in args.paths]
+    tags = [str(tag).strip() for tag in (args.tag or []) if str(tag).strip()]
+    fields = {
+        "title": title,
+        "author": (args.author or "").strip(),
+        "content": content,
+        "manual_kind": "post",
+        "content_format": "plain",
+        "content_blocks": "[]",
+        "paper_style": "ruled",
+    }
+    created = client.post_multipart("/api/entries/manual", fields, [("files", path) for path in paths])
+    if not isinstance(created, dict) or not created.get("id"):
+        raise RuntimeError("后端没有返回新帖 ID，无法确认创建结果。")
+    entry_id = str(created["id"])
+    if tags:
+        client.patch(f"/api/entries/{entry_id}/tags", {"manual_tags": tags})
+        detail = client.get(f"/api/entries/{entry_id}")
+        if isinstance(detail, dict):
+            created = detail
+    media = created.get("preview_media") if isinstance(created.get("preview_media"), list) else []
+    visible = [item for item in media if isinstance(item, dict) and not item.get("is_deleted")]
+    if len(visible) != len(paths):
+        raise RuntimeError(
+            f"创建后核对不通过：上传了 {len(paths)} 个文件，帖子里只认到 {len(visible)} 个媒体（{entry_id}）。"
+        )
+    if args.json:
+        emit_json(created)
+        return 0
+    log(f"已创建原创帖：{entry_id}（1 条帖子，媒体 {len(visible)} 个，与上传的 {len(paths)} 个文件一致）")
+    log(f"标题：{created.get('title') or title}")
+    if tags:
+        shown = created.get("manual_tags") or tags
+        log(f"标签：{'、'.join(str(tag) for tag in shown)}")
     return 0
 
 
@@ -858,6 +978,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("import", parents=[common], help="导入本地文件到资料库")
     p.add_argument("paths", nargs="+")
     p.set_defaults(func=cmd_import_local)
+
+    p = sub.add_parser("post", parents=[common], help="把多个本地图片/视频合并发布成一条原创帖")
+    p.add_argument("paths", nargs="+", metavar="文件", help="本地图片或视频（顺序就是帖子里的媒体顺序）")
+    p.add_argument("--title", default="", help="标题（必填）")
+    p.add_argument("--content", default="", help="正文（可选）")
+    p.add_argument("--content-file", default="", help="从文件读取正文（与 --content 二选一）")
+    p.add_argument("--tag", action="append", default=[], help="标签（可重复）")
+    p.add_argument("--author", default="", help="作者（默认由后端记为「我」）")
+    p.set_defaults(func=cmd_post)
 
     p = sub.add_parser("memo", parents=[common], help="笔记（随记）管理")
     memo_sub = p.add_subparsers(dest="memo_command", metavar="<子命令>")

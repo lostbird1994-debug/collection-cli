@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -35,6 +36,10 @@ class FakeClient:
 
     def post(self, path, payload=None, **kwargs):
         self.calls.append(("POST", path, payload))
+        return self._respond()
+
+    def post_multipart(self, path, fields, files, timeout=300.0):
+        self.calls.append(("POST-MULTIPART", path, {"fields": fields, "files": files}))
         return self._respond()
 
     def patch(self, path, payload):
@@ -224,6 +229,95 @@ class WriteCommandTest(unittest.TestCase):
         self.assertEqual((method, path), ("POST", "/api/example"))
         self.assertEqual(kwargs["data"], {"a": 1})
         self.assertEqual(json.loads("\n".join(printed)), {"ok": True})
+
+
+class PostCommandTest(unittest.TestCase):
+    def _make_files(self, tmp: Path) -> tuple[Path, Path]:
+        image = tmp / "一.jpg"
+        image.write_bytes(b"\xff\xd8\xff\xe0fakejpeg")
+        clip = tmp / "二.png"
+        clip.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        return image, clip
+
+    def test_encode_multipart_fields_files_and_mime(self):
+        tmp = Path(tempfile.mkdtemp())
+        image = tmp / "a.jpg"
+        image.write_bytes(b"jpgbytes")
+        body, content_type = zhs.encode_multipart([("title", "标题")], [("files", image)])
+        self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+        boundary = content_type.split("boundary=", 1)[1]
+        self.assertIn(b'name="title"', body)
+        self.assertIn("标题".encode("utf-8"), body)
+        self.assertIn(b'name="files"; filename="a.jpg"', body)
+        self.assertIn(b"Content-Type: image/jpeg", body)
+        self.assertIn(b"jpgbytes", body)
+        self.assertTrue(body.endswith(f"--{boundary}--\r\n".encode("ascii")))
+
+    def test_post_creates_post_with_files_and_tags(self):
+        with tempfile.TemporaryDirectory() as tmp_name:
+            image, clip = self._make_files(Path(tmp_name))
+            client = FakeClient()
+            created = {"id": "entry-1", "title": "周末", "manual_tags": [], "preview_media": [{"id": "m1"}, {"id": "m2"}]}
+            detail = {**created, "manual_tags": ["旅行", "读书"]}
+            client.responses.extend([created, {}, detail])
+            args = parse(["post", str(image), str(clip), "--title", "周末", "--content", "随手记", "--tag", "旅行", "--tag", "读书"])
+            printed: list[str] = []
+            with mock.patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(str(x) for x in a))):
+                code = zhs.cmd_post(client, args)
+            self.assertEqual(code, 0)
+            method, path, payload = client.calls[0]
+            self.assertEqual((method, path), ("POST-MULTIPART", "/api/entries/manual"))
+            self.assertEqual(payload["files"], [("files", image), ("files", clip)])
+            fields = payload["fields"]
+            self.assertEqual(fields["title"], "周末")
+            self.assertEqual(fields["content"], "随手记")
+            self.assertEqual(fields["manual_kind"], "post")
+            self.assertEqual(fields["content_format"], "plain")
+            self.assertEqual(fields["paper_style"], "ruled")
+            self.assertEqual(client.calls[1], ("PATCH", "/api/entries/entry-1/tags", {"manual_tags": ["旅行", "读书"]}))
+            self.assertEqual(client.calls[2][0:2], ("GET", "/api/entries/entry-1"))
+            self.assertIn("entry-1", "\n".join(printed))
+
+    def test_post_requires_explicit_title(self):
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as tmp_name:
+            image, _ = self._make_files(Path(tmp_name))
+            args = parse(["post", str(image)])
+            with self.assertRaises(RuntimeError):
+                zhs.cmd_post(client, args)
+        self.assertEqual(client.calls, [])
+
+    def test_post_rejects_unsupported_and_missing_files(self):
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as tmp_name:
+            bad = Path(tmp_name) / "说明.txt"
+            bad.write_text("x", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                zhs.cmd_post(client, parse(["post", str(bad), "--title", "x"]))
+            with self.assertRaises(RuntimeError):
+                zhs.cmd_post(client, parse(["post", str(Path(tmp_name) / "没有.png"), "--title", "x"]))
+        self.assertEqual(client.calls, [])
+
+    def test_post_reports_media_count_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp_name:
+            image, clip = self._make_files(Path(tmp_name))
+            client = FakeClient()
+            client.responses.append({"id": "entry-2", "title": "x", "preview_media": [{"id": "m1"}]})
+            args = parse(["post", str(image), str(clip), "--title", "x"])
+            with self.assertRaises(RuntimeError):
+                zhs.cmd_post(client, args)
+
+    def test_post_content_file(self):
+        with tempfile.TemporaryDirectory() as tmp_name:
+            image, _ = self._make_files(Path(tmp_name))
+            content = Path(tmp_name) / "正文.txt"
+            content.write_text("来自文件", encoding="utf-8")
+            client = FakeClient()
+            client.responses.append({"id": "entry-3", "title": "x", "preview_media": [{"id": "m1"}]})
+            args = parse(["post", str(image), "--title", "x", "--content-file", str(content)])
+            with mock.patch("builtins.print"):
+                zhs.cmd_post(client, args)
+            self.assertEqual(client.calls[0][2]["fields"]["content"], "来自文件")
 
 
 class ParserEdgeTest(unittest.TestCase):

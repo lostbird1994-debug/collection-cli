@@ -41,7 +41,8 @@ zhs list --tag 读书 --limit 20      # 按标签列收藏；--theme / --query /
 zhs show <id>                       # 查看详情（支持 ID 前缀）
 zhs open <id>                       # 在 App 中打开（collection://entry/<id>）
 zhs add "分享文案或链接"             # 导入链接，自动识别 xhs/bilibili/wechat/douyin...
-zhs import ./a.md ./b.pdf           # 导入本地文件
+zhs import ./a.md ./b.pdf           # 导入本地文件（每个文件各建一条收藏，不合并）
+zhs post ./1.jpg ./2.png --title 标题 --content 正文 --tag 旅行  # 多张图片/视频合并成一条原创帖
 zhs memo list                       # 列出笔记
 zhs memo add "想法" --tag 复盘 --ref <id>
 zhs memo edit <id> --content "..."
